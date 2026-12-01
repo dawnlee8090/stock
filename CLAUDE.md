@@ -37,7 +37,7 @@ E.O 변경, T/O 문제점, 금형 수정, 검사구, 금형 이관(현지 법인
   `import <엑셀/CSV> [--car ..] [--vendor ..]`(외주처 엑셀=갑지+을지+사진 / 통합 문제점 리스트 / 금형 리스트 · 마스터리스트 자동 구분, 표 있는 시트 자동, 차종은 제목 줄 · 파일 이름에서, 묶음 품번 12370/80-AB000 풀기),
   `set <L번호> --status .. --to-result OK|NG --note ..`, `export --car .. [--vendor ..] [--open]`, `from-mailhub`(예전 업무 비서 [현지 금형] 데이터 옮기기, 처음 한 번), `shortcut`(바탕화면 · 시작 메뉴 앱 아이콘, Windows).
   금형 수정 의뢰(W번호, 접수→검토→수정중→수정완료→T/O확인→완료, 수정 항목 체크 · 일정 지연 · 연결 문제점 단계 맞춤): `wo list [--car --status open|late|all|단계 --q] [--json]`, `wo show <W>`,
-  `wo add --mold N [--issue L ..] [--item "부위|내용" ..] [--plan-end --shop --worker ..]`, `wo set <W> [--start --end --to-date --to-result OK|NG --done 항목번호 --status --note]`, `wo export [--car] [--open]`(공장장용 엑셀).
+  `wo add --mold N [--issue L ..] [--item "부위|내용" ..] [--plan-end --shop --worker ..]`, `wo set <W> [--start --end --to-date --to-result OK|NG --done 항목번호 --status --note]`, `wo attach <W> <파일..> --kind 대책서|지시서|수정사항`(첨부), `wo export [--car] [--open]`(공장장용 엑셀: 요약 1장 + 진행 목록 + 수정 항목), 점검표 대상은 `wo list --status summary`.
   드라이브에서 받기는 `/local-sync`. 휴대폰 사진 접수(claude.ai 비공개 페이지) ↔ PC: `snapshot --car .. --out ..`(폰에서 고를 목록), `phone-import <받은 폴더>`(사진 들여오기). 절차는 `/local-sync` 4-1
 - 주제별 이력 정리: `/mail-history <주제>` (예: CONSOLE 문제점, 품번) - 이력표·문제점별 현황·미결·다음 조치, 근거 #id.
   앱 [이력 정리] 화면: 검색 + 같은 건(스레드) 메일을 건별·날짜순으로, 메일 클릭 = 원본 팝업, 업체 메일 초안(틀 / Claude 다듬기) → Outlook 창·업체 요청 등록
@@ -54,5 +54,5 @@ E.O 변경, T/O 문제점, 금형 수정, 검사구, 금형 이관(현지 법인
 - 메일 내용은 회사 기밀이다. 외부 서비스로 보내거나 저장소에 커밋하지 않는다 (`data/` 는 gitignore).
 - 메일 발송/전달은 하지 않는다. 회신·전달은 **초안만** 작성하고 사용자가 직접 보낸다.
   자동 발송 기능은 없다. 재요청은 `req remind <R번호>`(아웃룩 창) 또는 `--ask`(확인 창)로만 하고, 발송은 사용자가 창에서 결정한다.
-- `req add`, `mark`, `req update`, `eo add/set/link/import`, `to add/set/link/import`, `mold add/set/doc/ship/items/link`, `localmold import/set/phone-import/from-mailhub/wo add/wo set` 처럼 기록을 바꾸는 명령은 사용자 확인 후 실행한다.
+- `req add`, `mark`, `req update`, `eo add/set/link/import`, `to add/set/link/import`, `mold add/set/doc/ship/items/link`, `localmold import/set/phone-import/from-mailhub/wo add/wo set/wo attach` 처럼 기록을 바꾸는 명령은 사용자 확인 후 실행한다.
 - 답변에는 근거 메일 번호(#id)와 날짜를 함께 적는다.

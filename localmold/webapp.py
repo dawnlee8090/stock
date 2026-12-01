@@ -23,7 +23,7 @@ WEB = Path(__file__).parent / "web" / "index.html"
 ICON = Path(__file__).parent / "web" / "localmold.ico"
 # 화면(index.html 의 APP_VERSION)과 같이 올린다. 다르면 화면이 '앱을 다시 켜 주세요' 안내를 띄우고,
 # 새로 실행할 때 예전 엔진이 켜져 있으면 끄고 새로 시작한다.
-APP_VERSION = "2026-12-01.1"
+APP_VERSION = "2026-12-01.2"
 SKELETON_HEAD = ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
                  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
                  '<style>:root{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>'
@@ -93,6 +93,14 @@ class Data:
     def _wo(self, w: dict) -> dict:
         return w | {"thumb": self._photo(w["thumb"]) if w.get("thumb") else None}
 
+    def _file(self, f) -> dict:
+        d = {"id": f["id"], "kind": f["kind"], "name": f["name"], "size": f["size"], "is_image": bool(f["is_image"]),
+             "w": f["w"], "h": f["h"], "marks": json.loads(f["marks"]) if f["marks"] else [],
+             "dl": f"/api/wofile/{f['id']}?dl=1", "open": f"/api/wofile/{f['id']}"}
+        if f["is_image"]:
+            d |= {"url": self.img_url(f["path"]), "marked": self.img_url(f["marked_path"]) if f["marked_path"] else ""}
+        return d
+
     def wo_list(self, c, q: dict) -> dict:
         g = lambda k: (q.get(k) or [""])[0]
         rows = WO.listing(c, g("car") or None, g("vendor") or None, status=g("status") or "open", q=g("q") or None)
@@ -113,6 +121,7 @@ class Data:
                                          else (x["to_status"] if not x["from_status"] and x["to_status"] else "")), "note": x["note"]}
                 for x in WO.log(c, wid)]
         return {"wo": w, "items": its, "mold": dict(LM.get_mold(c, r["mold_id"]) or {}), "log": logs,
+                "files": [self._file(f) for f in WO.files(c, wid)], "file_kinds": WO.FILE_KINDS, "file_label": WO.FILE_LABEL,
                 "issues": self._mold_issues(c, r["mold_id"]), "stages": WO.STATUSES, "kinds": WO.KINDS}
 
     @staticmethod
@@ -127,6 +136,24 @@ class Data:
             if os.name == "nt":
                 os.startfile(str(p.resolve()))  # type: ignore[attr-defined]
             return {"ok": True, "path": str(p.resolve())}
+        if path[1] == "file":                      # 첨부 하나: 표시 · 종류 바꾸기 · 지우기 · 이 PC 에서 열기
+            fid, act = int(path[2]), (path[3] if len(path) > 3 else "")
+            f = WO.get_file(c, fid)
+            if not f:
+                raise KeyError("첨부가 없습니다")
+            if act == "del":
+                WO.remove_file(c, fid)
+                return {"ok": True}
+            if act == "open":
+                if os.name == "nt":
+                    os.startfile(str(Path(f["marked_path"] or f["path"]).resolve()))  # type: ignore[attr-defined]
+                    return {"ok": True, "opened": True}
+                return {"ok": True, "opened": False}
+            if "kind" in body:
+                WO.set_file_kind(c, fid, str(body["kind"]))
+            if "marks" in body:
+                WO.set_file_marks(c, self.cfg, fid, body.get("marks") or [], _b64(body.get("flat")) if body.get("flat") else None)
+            return {"ok": True, "file": self._file(WO.get_file(c, fid))}
         if path[1] == "add":
             wid = WO.add(c, int(body["mold_id"]), body.get("items") or [], note=str(body.get("note") or "").strip(), **f)
             return {"ok": True, "id": wid}
@@ -134,6 +161,11 @@ class Data:
         if path[2] == "del":
             WO.delete(c, wid)
             return {"ok": True}
+        if path[2] == "file":
+            fid = WO.add_file(c, self.cfg, wid, str(body.get("kind") or "지시서"), str(body.get("name") or "첨부"), _b64(body.get("data")))
+            if not fid:
+                raise ValueError("같은 파일이 이미 있습니다")
+            return {"ok": True, "file": self._file(WO.get_file(c, fid))}
         if path[2] == "item":
             its = WO.set_item(c, wid, int(body["id"]) if body.get("id") else None, delete=bool(body.get("del")),
                               **{k: body[k] for k in ("area", "method", "issue_id", "done") if k in body})
@@ -294,6 +326,28 @@ def make_handler(data: Data, port: int):
             try:
                 if parts == ["ping"]:
                     return self._json({"ok": True, "version": APP_VERSION, "app": "localmold"})
+                if parts[0] == "wofile" and len(parts) == 2:     # 금형 수정 첨부 (대책서 · 지시서 · 캡처)
+                    c = data.conn()
+                    try:
+                        f = WO.get_file(c, int(parts[1]))
+                    finally:
+                        c.close()
+                    p = Path(f["path"]).resolve() if f else None
+                    if not p or img_root not in p.parents or not p.is_file():
+                        return self._send(404, b"not found", "text/plain")
+                    import mimetypes
+                    ctype = mimetypes.guess_type(f["name"] if not f["is_image"] else p.name)[0] or "application/octet-stream"
+                    body = p.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    disp = "attachment" if (q.get("dl") or [""])[0] else "inline"
+                    self.send_header("Content-Disposition", f"{disp}; filename*=UTF-8''{quote(f['name'])}")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if parts == ["img"]:
                     p = Path(unquote((q.get("path") or [""])[0])).resolve()
                     if img_root not in p.parents or not p.is_file():

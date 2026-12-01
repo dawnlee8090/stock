@@ -4,7 +4,7 @@
     python -m localmold shortcut                    바탕화면 · 시작 메뉴에 앱 아이콘 만들기 (Windows)
     python -m localmold import <엑셀/CSV> --car ..  외주처 엑셀 · 통합 리스트 · 금형 리스트 가져오기 (자동 구분)
     python -m localmold cars | molds | list | show | set | top | snapshot | phone-import | export | from-mailhub
-    python -m localmold wo list | show | add | set | export      금형 수정 의뢰 (W번호) 진행 · 일정
+    python -m localmold wo list | show | add | set | attach | export      금형 수정 의뢰 (W번호) 진행 · 일정 · 첨부
 """
 from __future__ import annotations
 
@@ -222,6 +222,14 @@ def run_wo(args, cfg, conn):
         r, changed = WO.update(conn, args.id, note=args.note, **kw)
         _out(f"W{r['id']} → {r['status']}" + (f" · 함께 바뀐 문제점 {', '.join('L' + str(i) for i in changed)}" if changed else ""))
         return
+    if a == "attach":
+        for f in args.files:
+            p = Path(f)
+            if not p.is_file():
+                raise SystemExit(f"파일이 없습니다: {p}")
+            fid = WO.add_file(conn, cfg, args.id, args.kind, p.name, p.read_bytes())
+            _out(f"W{args.id} ← {WO.FILE_LABEL.get(args.kind, args.kind)}: {p.name}" + ("" if fid else " (같은 파일이 이미 있음)"))
+        return
     if a == "export":
         p = WO.export(conn, cfg, args.car, status=args.status)
         _out(str(p))
@@ -291,7 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     x = ws.add_parser("list", help="목록 (지연 → 우선순위 → 완료 예정 순)")
     x.add_argument("--car")
     x.add_argument("--vendor")
-    x.add_argument("--status", default="open", help="open / late(지연) / all / 단계 이름")
+    x.add_argument("--status", default="open", help="open / late(지연) / summary(점검표: 진행 중 + 최근 2주 완료) / all / 단계 이름")
     x.add_argument("--q", help="품번 · 품명 · 수정 내용 · 수정처 검색")
     x.add_argument("--json", action="store_true")
     x = ws.add_parser("show", help="상세 (항목 · 일정 · 이력)")
@@ -316,7 +324,11 @@ def build_parser() -> argparse.ArgumentParser:
                  ("cost", "비용 · 공수"), ("note", "메모 (이력에 남음)")):
         x.add_argument("--" + {"start_date": "start", "end_date": "end"}.get(f, f.replace("_", "-")), dest=f, help=h)
     x.add_argument("--done", type=int, action="append", help="완료한 항목 번호 (1부터, 여러 번)")
-    x = ws.add_parser("export", help="공장장용 금형 수정 진행표 엑셀 (진행 목록 + 수정 항목)")
+    x = ws.add_parser("attach", help="첨부: 문제점 발생 · 개선 대책서 / 금형 수정 지시서 / 수정 사항 캡처")
+    x.add_argument("id", type=int)
+    x.add_argument("files", nargs="+")
+    x.add_argument("--kind", default="대책서", choices=["대책서", "지시서", "수정사항"])
+    x = ws.add_parser("export", help="공장장용 금형 수정 진행표 엑셀 (요약 1장 + 진행 목록 + 수정 항목)")
     x.add_argument("--car")
     x.add_argument("--status", default="open", help="open / late / all / 단계 이름")
     x.add_argument("--open", action="store_true")

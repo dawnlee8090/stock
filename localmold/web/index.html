@@ -343,6 +343,21 @@ b.ok { color: var(--ok); } b.ng { color: var(--crit); }
 .wo-tl-track .to.ng { color: var(--crit); }
 @media (max-width: 1000px) { .wo-row { grid-template-columns: 90px minmax(0, 1fr); } .wo-row .wo-side { grid-column: 2; } .wo-tl-row { grid-template-columns: 130px minmax(0, 1fr); } }
 @media (max-width: 820px) { .wo-row { grid-template-columns: minmax(0, 1fr); } .wo-row .lm-thumb { display: none; } .wo-row .wo-side { grid-column: auto; } .wo-it { grid-template-columns: 22px 20px minmax(0, 1fr); } .wo-it .ord { grid-column: 3; display: flex; } }
+.wo-files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.wo-fg { border: 2px dashed transparent; border-radius: 8px; padding: 6px; display: grid; gap: 6px; align-content: start; background: var(--surface-2); }
+.wo-fg.active { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.wo-fg:not(.active) .cv { display: none; }
+.wo-fg.drag { border-color: var(--accent); background: var(--accent-weak); }
+.wo-ftiles { display: grid; gap: 6px; }
+.wo-ftiles .lm-tim { cursor: zoom-in; }
+.wo-doc { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12.5px; }
+.wo-doc .ext { grid-row: span 2; background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 10.5px; border-radius: 4px; padding: 6px 5px; min-width: 38px; text-align: center; }
+.wo-doc .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.wo-doc .acts { grid-column: 1 / -1; display: flex; gap: 4px; }
+.wo-fadd { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 1.5px dashed var(--line); border-radius: 6px; padding: 10px 6px; text-align: center; font-size: 11.5px; color: var(--fg-3); cursor: pointer; background: var(--surface); }
+.wo-fadd input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.wo-view .stage svg { width: 100%; height: 100%; }
+@media (max-width: 820px) { .wo-files { grid-template-columns: minmax(0, 1fr); } }
 /* 인쇄: 작업 지시서 · 작업 목록 (앱 화면은 숨기고 #print 만) */
 #print { display: none; }
 @media print {
@@ -360,6 +375,10 @@ b.ok { color: var(--ok); } b.ng { color: var(--crit); }
 #print .sign { margin-top: 14px; width: 60%; margin-left: auto; } #print .sign td { height: 48px; } #print .sign th { text-align: center; }
 #print .pl td.ph { width: 110px; } #print .pl td.ph svg { width: 110px; height: 82px; } #print .pl tr { break-inside: avoid; }
 #print .ng { color: #c4362b; } #print .sm { font-size: 9pt; color: #444; } #print .foot { margin-top: 8px; font-size: 9pt; color: #555; }
+#print .kpi { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; } #print .kpi span { border: 1px solid #888; border-radius: 4px; padding: 2px 8px; font-weight: 600; }
+#print .kpi span.ng { border-color: #c4362b; }
+#print table.sumt { table-layout: fixed; } #print table.sumt th, #print table.sumt td { padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#print table.sumt tr.done td { color: #777; background: #f1f3f6; } #print table.sumt td.c { text-align: center; }
 /* 전체 현황 · 우선순위 */
 .tile.static { cursor: default; } .tile.static:hover { border-color: var(--line); }
 .sbar { display: flex; height: 9px; border-radius: 5px; overflow: hidden; background: var(--surface-2); min-width: 90px; }
@@ -871,14 +890,15 @@ document.addEventListener('paste', (e) => {
 const issueOpen = () => lmCur && $('#lm-groups', $('#layer')) && !document.querySelector('.lm-mk');
 document.addEventListener('dragover', (e) => {
   if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes('Files')) return;
-  e.preventDefault(); e.dataTransfer.dropEffect = issueOpen() ? 'copy' : 'none';
+  e.preventDefault(); e.dataTransfer.dropEffect = issueOpen() || woOpen() ? 'copy' : 'none';
 });
 document.addEventListener('drop', (e) => {
   if (e.defaultPrevented) return;
   const files = [...(e.dataTransfer?.files || [])]; if (!files.length) return;
   e.preventDefault();
   if (issueOpen()) lmAddFiles($('#layer'), lmCur.activeGrp || 'before', files, true);
-  else toast('사진은 문제점 카드 · 을지 행 · 문제점 창에 놓아 주세요');
+  else if (woOpen()) woAddFiles($('#layer'), woCur.activeKind || '지시서', files);
+  else toast('사진은 문제점 카드 · 을지 행 · 문제점 창 · 금형 수정 창에 놓아 주세요');
 });
 function loadImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
 async function shrink(file, max) {
@@ -1018,6 +1038,11 @@ function woProgress(w) {
   const pct = w.total ? Math.round(w.done / w.total * 100) : 0;
   return `<span class="wo-prog" role="img" aria-label="수정 항목 ${w.done}/${w.total} 완료"><i style="width:${pct}%"></i></span><span class="num sub">${w.done}/${w.total}</span>`;
 }
+const WO_FILE = { '대책서': ['문제점 발생 · 개선 대책서', 'PPT · PDF · 엑셀 · 그림'], '지시서': ['금형 수정 지시서', '캡처 · 사진 · PDF'], '수정사항': ['수정 사항 캡처', '수정 전/후 · 가공 사진 · 캡처'] };
+const WO_FSHORT = { '대책서': '대책서', '지시서': '지시서', '수정사항': '수정 캡처' };
+const woFileChips = (c) => c && Object.values(c).some(Boolean) ? `<div class="wo-h">${Object.keys(WO_FILE).filter(k => c[k]).map(k => `<span class="chip acc">${WO_FSHORT[k]} ${c[k]}</span>`).join('')}</div>` : '';
+const fmtSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round((n || 0) / 1024)) + 'KB';
+const readData = (f) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(f); });
 function woItemsHtml(items, max) {
   if (!items.length) return '<div class="sub">수정 항목 없음</div>';
   const shown = max ? items.slice(0, max) : items;
@@ -1040,7 +1065,7 @@ function woRow(w) {
       <div class="wo-h"><b class="mono">W${w.id}</b>${woPri(w.priority)}${woPill(w.status)}${w.kind ? `<span class="chip">${esc(w.kind)}</span>` : ''}${woFlag(w)}${w.doc_no ? `<span class="sub">의뢰서 ${esc(w.doc_no)}</span>` : ''}</div>
       <div class="wo-t">${esc(w.title || '(수정 내용을 적어 주세요)')}</div>
       <div class="wo-m"><span>${esc(w.car)} · ${esc(w.vendor)}</span><span class="mono">${esc(w.pn_label || w.part_no)}</span><span class="clip">${esc(w.part_name)}</span>${w.mold_no || w.asset_no ? `<span class="mono">${esc([w.mold_no, w.asset_no].filter(Boolean).join(' / '))}</span>` : ''}</div>
-      ${woItemsHtml(w.items || [], 5)}
+      ${woItemsHtml(w.items || [], 5)}${woFileChips(w.files)}
     </div>
     <div class="wo-side"><div class="wo-pg">${woProgress(w)}</div>${woDates(w)}
       ${w.shop || w.worker ? `<div class="sub">${esc([w.shop, w.worker].filter(Boolean).join(' · '))}</div>` : ''}</div></article>`;
@@ -1071,7 +1096,7 @@ async function viewWO(V, S, openId) {
   const c = d.counts, rows = d.wos;
   const st = (k, label, v, sev) => `<button class="stage" type="button" data-st="${k}" aria-pressed="${woState.status === k}"><div class="k">${label}</div><div class="v" ${sev && v ? `style="color:var(--${sev})"` : ''}>${v}</div></button>`;
   V.innerHTML = `<div class="head"><div><h1>금형 수정 진행</h1><div class="sub">수정 의뢰서 접수 → 검토 → 수정중 → 수정완료 → 확인 T/O → 완료 · 수정 항목 체크 · 일정 추적 · 공장장 작업 목록</div></div>
-    <div class="chips"><button class="btn primary sm" id="wo-new" type="button">+ 수정 의뢰 등록</button><button class="btn sm" id="wo-xl" type="button">공장장용 엑셀</button><button class="btn sm" id="wo-print" type="button">목록 인쇄</button></div></div>
+    <div class="chips"><button class="btn primary sm" id="wo-new" type="button">+ 수정 의뢰 등록</button><button class="btn sm" id="wo-sum" type="button">요약 1장 인쇄</button><button class="btn sm" id="wo-print" type="button">목록 인쇄</button><button class="btn sm" id="wo-xl" type="button">공장장용 엑셀</button></div></div>
     <div class="stages" role="group" aria-label="단계">${st('open', '진행 중', c.open)}${st('late', '지연', c.late, 'crit')}${['접수', '검토', '수정중', '수정완료', 'T/O확인'].map(s => st(s, s, c.stages[s] || 0)).join('')}${st('완료', '완료', c.stages['완료'] || 0)}${st('all', '전체', c.total)}</div>
     <div class="lm-filter"><select id="wo-car" aria-label="차종"><option value="">전체 차종</option>${d.cars.map(x => `<option ${x === woState.car ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
       <input type="search" id="wo-q" placeholder="품번 · 품명 · 수정 내용 · 수정처 · 의뢰서 번호 검색" value="${esc(woState.q)}"><span class="sub">${rows.length}건 · 이번 주 완료 예정 ${c.week}건</span></div>
@@ -1089,6 +1114,7 @@ async function viewWO(V, S, openId) {
     try { const r = await api('wo/export', { car: woState.car, status: woState.status === 'late' ? 'open' : woState.status }); toast(LIVE ? `엑셀을 만들었습니다: ${r.path || ''}` : '예시 화면에서는 엑셀을 만들지 않습니다'); }
     catch (err) { toast('엑셀 실패: ' + err.message); } finally { e.target.disabled = false; } });
   $('#wo-print', V).addEventListener('click', () => woPrintList(rows));
+  $('#wo-sum', V).addEventListener('click', () => woPrintSummary());
   bindWoRows(V);
   if (openId && /^\d+$/.test(openId)) openWO(+openId);
 }
@@ -1116,7 +1142,8 @@ let woCur = null;   // { id, mold, items, issues }
 const woIssueOpt = (issues, sel) => `<option value="">문제점 연결 없음</option>${issues.map(i => `<option value="${i.id}" ${+sel === i.id ? 'selected' : ''}>L${i.id} ${esc((i.problem || '').slice(0, 40))} · ${esc(i.status)}</option>`).join('')}`;
 async function openWO(id, preset = {}) {
   let w, items = [], mold, issues = [], log = [];
-  if (id) { const d = await api('wo/' + id); w = d.wo; items = d.items; mold = d.mold; issues = d.issues; log = d.log; }
+  let files = [];
+  if (id) { const d = await api('wo/' + id); w = d.wo; items = d.items; mold = d.mold; issues = d.issues; log = d.log; files = d.files || []; }
   else {
     mold = preset.mold;
     const md2 = await api('mold/' + mold.id);
@@ -1125,7 +1152,7 @@ async function openWO(id, preset = {}) {
     const first = (preset.items || [])[0] || {};
     w = { id: 0, status: '접수', req_date: iso(TODAY), priority: preset.priority || '', kind: '품질개선', title: (first.method || first.area || '').replace(/\s+/g, ' ').slice(0, 80), doc_no: '', requester: '', shop: '', worker: '', due: '', start_date: '', plan_end: '', end_date: '', to_date: '', to_result: '', cost: '', car: mold.car, vendor: mold.vendor, part_no: mold.part_no, part_name: mold.part_name };
   }
-  woCur = { id: w.id, mold, items: items.map(x => ({ id: x.id, issue_id: x.issue_id || null, area: x.area || '', method: x.method || '', done: !!x.done, issue: x.issue })), issues, w, log };
+  woCur = { id: w.id, files, activeKind: '지시서', mold, items: items.map(x => ({ id: x.id, issue_id: x.issue_id || null, area: x.area || '', method: x.method || '', done: !!x.done, issue: x.issue })), issues, w, log };
   const opt = (list, v) => list.map(x => Array.isArray(x) ? `<option value="${esc(x[0])}" ${x[0] === v ? 'selected' : ''}>${esc(x[1])}</option>` : `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const F = (k, label, type = 'text', full) => `<label class="${full ? 'full' : ''}">${label}<input ${type === 'date' ? 'type="date"' : ''} id="w-${k}" value="${esc(w[k] || '')}"></label>`;
   drawer(id ? `W${w.id} · ${esc(w.pn_label || w.part_no)} ${esc(w.part_name)}` : `금형 수정 의뢰 등록 · ${esc(mold.pn_label || mold.part_no)} ${esc(mold.part_name)}`, `
@@ -1148,10 +1175,13 @@ async function openWO(id, preset = {}) {
     <div class="edit-row"><button class="btn sm" id="wo-add-it" type="button">+ 항목 추가</button>
       <select id="wo-add-iss" aria-label="문제점에서 추가"><option value="">문제점에서 추가…</option>${issues.map(i => `<option value="${i.id}">L${i.id} ${esc((i.problem || '').slice(0, 50))} · ${esc(i.status)}</option>`).join('')}</select>
       ${issues.some(i => !['종결', '보류'].includes(i.status)) ? '<button class="btn sm" id="wo-add-open" type="button">진행 중 문제점 모두 넣기</button>' : ''}</div>
+    <div class="wo-sec">첨부 · 캡처 <span class="sub">— 칸을 누른 뒤 Ctrl+V(캡처 붙여넣기) · 끌어놓기 · 파일 선택. 그림은 눌러서 크게 보기 · ○ 표시로 수정 부위 표시</span></div>
+    <div class="wo-files" id="wo-files"></div>
     <div class="edit-row lm-save"><button class="btn primary" id="wo-save" type="button">${id ? '저장' : '등록'}</button><button class="btn sm" id="wo-sheet" type="button">작업 지시서 인쇄</button>
       ${id ? '<button class="btn sm" id="wo-del" type="button" style="margin-left:auto;color:var(--crit)">삭제</button>' : ''}<span class="sub" id="wo-msg"></span></div>
     ${log.length ? `<div class="sect"><h3>진행 이력</h3><ul class="timeline">${log.map(x => `<li><time>${esc((x.at || '').slice(5, 16).replace('T', ' '))}</time>${esc(x.what)} ${esc(x.note || '')}</li>`).join('')}</ul></div>` : ''}`, (L) => {
       renderWoItems(L);
+      renderWoFiles(L); setupWoFiles(L);
       $('#wo-add-it', L).addEventListener('click', () => { woCur.items.push({ area: '', method: '', issue_id: null, done: false }); renderWoItems(L); const a = L.querySelectorAll('.wo-it .a'); a[a.length - 1]?.focus(); });
       $('#wo-add-iss', L).addEventListener('change', (e) => { const i = woCur.issues.find(x => x.id === +e.target.value); e.target.value = ''; if (i) woAddIssue(i); renderWoItems(L); });
       $('#wo-add-open', L)?.addEventListener('click', () => { woCur.issues.filter(i => !['종결', '보류'].includes(i.status)).forEach(woAddIssue); renderWoItems(L); });
@@ -1195,14 +1225,22 @@ function woFields(L) {
   for (const k of ['title', 'kind', 'priority', 'doc_no', 'requester', 'shop', 'worker', 'req_date', 'due', 'start_date', 'plan_end', 'end_date', 'to_date', 'to_result', 'status', 'cost']) v[k] = $('#w-' + k, L).value.trim();
   return v;
 }
-async function saveWO(L) {
+async function saveWO(L, quiet) {
   const v = woFields(L), note = $('#w-note', L).value.trim();
   const its = woCur.items.filter(x => (x.area || '').trim() || (x.method || '').trim() || x.issue_id).map(x => ({ id: x.id, issue_id: x.issue_id, area: x.area, method: x.method, done: x.done }));
-  if (!its.length && !v.title) return toast('수정 항목이나 수정 요약을 적어 주세요');
-  if (v.status === '완료' && v.to_result !== 'OK' && !confirm('확인 T/O 결과(OK)가 없습니다. 그래도 완료할까요?')) return;
+  if (!its.length && !v.title) { toast(quiet ? '첨부하려면 먼저 수정 요약이나 수정 항목을 적어 주세요' : '수정 항목이나 수정 요약을 적어 주세요'); return false; }
+  if (!quiet && v.status === '완료' && v.to_result !== 'OK' && !confirm('확인 T/O 결과(OK)가 없습니다. 그래도 완료할까요?')) return false;
   try {
     if (!woCur.id) {
       const r = await api('wo/add', { mold_id: woCur.mold.id, items: its, ...v, note });
+      if (quiet) {                       // 첨부를 붙이려고 먼저 등록: 창은 그대로 두고 번호 · 항목 번호만 받아 온다
+        woCur.id = r.id; $('#w-note', L).value = '';
+        const d = await api('wo/' + r.id); woCur.w = d.wo;
+        woCur.items = d.items.map(x => ({ id: x.id, issue_id: x.issue_id || null, area: x.area || '', method: x.method || '', done: !!x.done, issue: x.issue }));
+        $('.drawer-h h2').textContent = `W${r.id} · ${woCur.mold.pn_label || woCur.mold.part_no} ${woCur.mold.part_name}`;
+        $('#wo-save', L).textContent = '저장'; renderWoItems(L); toast(`W${r.id} 등록 · 첨부를 올립니다`);
+        return true;
+      }
       toast(LIVE ? `W${r.id} 등록했습니다` : '예시 화면이라 다시 열면 원래대로입니다');
     } else {
       if (v.status === woCur.w.status) delete v.status;   // 단계는 날짜 · 결과로 자동으로 맞춰지게 (직접 바꾼 경우만 보냄)
@@ -1210,8 +1248,91 @@ async function saveWO(L) {
       toast(LIVE ? `W${woCur.id} 저장 · ${r.wo.status}${r.changed && r.changed.length ? ` · 문제점 ${r.changed.map(x => 'L' + x).join(', ')} 단계도 맞춤` : ''}` : '예시 화면이라 다시 열면 원래대로입니다');
     }
     $('#layer').innerHTML = ''; route();
-  } catch (err) { toast('저장 실패: ' + err.message); }
+    return true;
+  } catch (err) { toast('저장 실패: ' + err.message); return false; }
 }
+
+// ----- 첨부: 개선 대책서 · 수정 지시서 · 수정 사항 캡처 -----
+function renderWoFiles(L) {
+  const box = $('#wo-files', L); if (!box) return;
+  box.innerHTML = Object.entries(WO_FILE).map(([k, [label, hint]]) => { const list = woCur.files.filter(f => f.kind === k);
+    return `<div class="wo-fg${woCur.activeKind === k ? ' active' : ''}" data-kind="${k}">
+      <div class="lm-glab"><b>${label}</b><span><span class="cv">Ctrl+V 대상 · </span>${list.length ? `${list.length}개` : ''}</span></div>
+      <div class="wo-ftiles">${list.map(f => f.is_image
+        ? `<div class="lm-tile"><div class="lm-tim" data-fact="view" data-fid="${f.id}" role="button" tabindex="0" title="${esc(f.name)} (크게 보기)">${photoSVG(f)}</div>
+            <div class="lm-tact"><button type="button" class="mk" data-fact="mark" data-fid="${f.id}">○ 표시</button><button type="button" data-fact="open" data-fid="${f.id}" aria-label="열기">열기</button><button type="button" data-fact="del" data-fid="${f.id}" aria-label="삭제">✕</button></div></div>`
+        : `<div class="wo-doc"><span class="ext">${esc((f.name.split('.').pop() || '').toUpperCase().slice(0, 4))}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span>
+            <span class="acts"><button type="button" class="btn sm" data-fact="open" data-fid="${f.id}">열기</button>${f.dl ? `<a class="btn sm" href="${esc(f.dl)}" download="${esc(f.name)}">저장</a>` : ''}<button type="button" class="btn sm" data-fact="del" data-fid="${f.id}" aria-label="삭제">✕</button></span></div>`).join('')}
+        <label class="wo-fadd"><input type="file" multiple data-fup="${k}" ${k === '대책서' ? '' : 'accept="image/*,.pdf"'}><span class="btn sm">파일 선택</span><span>${hint}<br>끌어놓기 · Ctrl+V</span></label></div></div>`; }).join('');
+}
+function setupWoFiles(L) {
+  const box = $('#wo-files', L);
+  const grp = (el) => el?.closest?.('.wo-fg');
+  // 칸 고르기: 다시 그리지 않고 표시만 바꾼다 (다시 그리면 누른 그림의 클릭이 사라짐)
+  box.addEventListener('pointerdown', (e) => { const g = grp(e.target); if (g && woCur.activeKind !== g.dataset.kind) { woCur.activeKind = g.dataset.kind; box.querySelectorAll('.wo-fg').forEach(x => x.classList.toggle('active', x === g)); } });
+  box.addEventListener('change', (e) => { const inp = e.target.closest('[data-fup]'); if (!inp) return; const fl = [...inp.files]; inp.value = ''; woAddFiles(L, inp.dataset.fup, fl); });
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-fact]'); if (!b) return;
+    const f = woCur.files.find(x => x.id === +b.dataset.fid); if (!f) return;
+    try {
+      if (b.dataset.fact === 'view') return woView(f);
+      if (b.dataset.fact === 'del') { if (!confirm(`'${f.name}' 첨부를 지울까요?`)) return; await api(`wo/file/${f.id}/del`, {}); woCur.files = woCur.files.filter(x => x !== f); }
+      else if (b.dataset.fact === 'open') {
+        if (!LIVE) return toast('예시 화면에서는 파일을 열지 않습니다');
+        const r = await api(`wo/file/${f.id}/open`, {}); if (!r.opened) window.open(f.open, '_blank');
+        return;
+      } else if (b.dataset.fact === 'mark') {
+        const img = await loadImg(f.url).catch(() => null); if (!img) return toast('그림을 불러오지 못했습니다');
+        const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
+        const marks = await annotate(c, f.marks || [], f.kind === '수정사항' ? 'after' : 'before'); if (!marks) return;
+        const r = await api(`wo/file/${f.id}`, { marks, flat: marks.length ? flatten(c, marks) : '' }); Object.assign(f, r.file || { marks });
+      }
+    } catch (err) { toast('실패: ' + err.message); }
+    renderWoFiles(L);
+  });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-fact="view"]')) e.target.click(); });
+  let depth = 0;
+  box.addEventListener('dragenter', (e) => { const g = grp(e.target); if (!g || ![...(e.dataTransfer?.types || [])].includes('Files')) return; e.preventDefault(); depth++; g.classList.add('drag'); });
+  box.addEventListener('dragover', (e) => { if (grp(e.target)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  box.addEventListener('dragleave', (e) => { const g = grp(e.target); if (g && --depth <= 0) { depth = 0; box.querySelectorAll('.wo-fg.drag').forEach(x => x.classList.remove('drag')); } });
+  box.addEventListener('drop', (e) => { const g = grp(e.target); if (!g) return; e.preventDefault(); depth = 0; g.classList.remove('drag'); woCur.activeKind = g.dataset.kind; woAddFiles(L, g.dataset.kind, [...(e.dataTransfer?.files || [])]); });
+}
+async function woAddFiles(L, kind, all) {
+  const list = [...(all || [])]; if (!list.length) return;
+  if (!woCur.id) { const ok = await saveWO(L, true); if (!ok) return; }
+  const msg = $('#wo-msg', L); msg.textContent = '첨부 올리는 중…';
+  let n = 0;
+  for (const f of list) {
+    if (f.size > 40 * 1048576) { toast(`${f.name}: 40MB 넘는 파일은 올릴 수 없습니다`); continue; }
+    try {
+      const data = await readData(f), isImg = /^image\//.test(f.type);
+      let w = 0, h = 0; if (isImg) { const im = await loadImg(data).catch(() => null); if (im) { w = im.naturalWidth; h = im.naturalHeight; } }
+      const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+      const name = !f.name || /^image\.(png|jpe?g)$/i.test(f.name) ? `${kind}_캡처_${stamp}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}` : f.name;
+      const r = await api(`wo/${woCur.id}/file`, { kind, name, data, w, h });
+      if (r.file) { woCur.files.push(r.file); n++; }
+    } catch (err) { toast(`${f.name || '캡처'}: ${err.message}`); }
+    renderWoFiles(L);
+  }
+  msg.textContent = '';
+  if (n) toast(`${WO_FILE[kind][0]}에 ${n}개 첨부`);
+}
+function woView(f) {
+  const wrap = document.createElement('div'); wrap.className = 'lm-mk wo-view'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-label', f.name);
+  wrap.innerHTML = `<div class="bar"><span class="t">${esc(f.name)}</span><button class="btn sm" type="button" data-close>닫기 (Esc)</button></div><div class="stage">${photoSVG(f)}</div>`;
+  document.body.appendChild(wrap);
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', key, true); };
+  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  wrap.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === wrap || e.target.classList.contains('stage')) close(); });
+}
+const woOpen = () => woCur && $('#wo-files', $('#layer')) && !document.querySelector('.lm-mk');
+document.addEventListener('paste', (e) => {
+  if (!woOpen()) return;
+  const fl = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+  if (!fl.length) return;
+  e.preventDefault(); woAddFiles($('#layer'), woCur.activeKind || '지시서', fl);
+});
 
 // ----- 인쇄: 작업 지시서 (1건) · 작업 목록 -----
 function woPrint(html) {
@@ -1233,9 +1354,28 @@ function woPrintSheet(L) {
     <h2>수정 요약</h2><p class="sum">${esc(v.title)}</p>
     <h2>수정 항목</h2><table class="pi"><thead><tr><th>No</th><th>수정 부위 · 문제</th><th>수정 내용 · 방법</th><th>문제점</th><th>완료</th></tr></thead>
       <tbody>${its.map((x, i) => `<tr><td>${woNo(i)}</td><td>${esc(x.area)}</td><td>${esc(x.method)}</td><td>${x.issue_id ? 'L' + x.issue_id : ''}</td><td class="c">${x.done ? '✔' : '□'}</td></tr>`).join('')}</tbody></table>
+    ${woCur.files.some(f => f.is_image) ? `<h2>첨부 캡처 (수정 지시서 · 수정 사항 · 대책서)</h2><div class="pp">${woCur.files.filter(f => f.is_image).map(f => `<figure>${photoSVG(f)}<figcaption>${esc(WO_FILE[f.kind][0])} · ${esc(f.name)}</figcaption></figure>`).join('')}</div>` : ''}
+    ${woCur.files.some(f => !f.is_image) ? `<p class="sm">첨부 문서: ${woCur.files.filter(f => !f.is_image).map(f => `${esc(WO_FSHORT[f.kind])} — ${esc(f.name)}`).join(' · ')}</p>` : ''}
     ${its.some(x => x.issue && x.issue.photos && x.issue.photos.length) ? `<h2>수정 부위 사진 (빨강 = 수정부위 · 파랑 = 리워크부위)</h2><div class="pp">${its.map((x, i) => ((x.issue && x.issue.photos) || []).slice(0, 2).map(p => `<figure>${photoSVG(p)}<figcaption>${woNo(i)} L${x.issue_id} ${LM_GRP[p.grp] || ''}</figcaption></figure>`).join('')).join('')}</div>` : ''}
     <table class="sign"><tr><th>의뢰</th><th>검토</th><th>공장장 확인</th><th>완료 확인</th></tr><tr><td></td><td></td><td></td><td></td></tr></table>
     <div class="foot">출력 ${iso(TODAY)} · 현지 금형 육성 관리</div></div>`);
+}
+async function woPrintSummary() {
+  const d = await api(`wo?car=${encodeURIComponent(woState.car)}&status=summary`), rows = d.wos, c = d.counts;
+  const fs = rows.length > 40 ? 6.5 : rows.length > 30 ? 7.3 : rows.length > 20 ? 8 : 9;
+  const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  const line = (w) => { const x = (w.items || [])[0]; const t = w.title || (x ? [x.area, x.method].filter(Boolean).join(' — ') : ''); return cut(t, 44) + (w.total > 1 ? ` 외 ${w.total - 1}` : ''); };
+  const att = (f) => f ? (f['대책서'] ? '대' : '') + (f['지시서'] ? '지' : '') + (f['수정사항'] ? '캡' : '') : '';
+  woPrint(`<style>@page { size: A4 landscape; margin: 8mm; }</style><div class="ps"><h1>금형 수정 진행 점검표 <span>${esc(woState.car || '전체 차종')} · ${iso(TODAY)} 기준</span></h1>
+    <div class="kpi"><span>진행 중 ${c.open}</span><span class="${c.late ? 'ng' : ''}">지연 ${c.late}</span><span>이번 주 완료 예정 ${c.week}</span><span>확인 T/O 대기 ${c.to_wait ?? 0}</span><span>최근 2주 완료 ${c.done_recent ?? 0}</span>
+      <span style="font-weight:400">${WO_OPEN.map(s => `${s} ${c.stages[s] || 0}`).join(' · ')}</span></div>
+    <table class="sumt" style="font-size:${fs}pt"><colgroup><col style="width:3%"><col style="width:4%"><col style="width:3.5%"><col style="width:6%"><col style="width:4%"><col style="width:10%"><col style="width:9.5%"><col style="width:13%"><col style="width:20%"><col style="width:4%"><col style="width:5%"><col style="width:8.5%"><col style="width:5.5%"><col style="width:9%"><col style="width:3.5%"><col style="width:3%"></colgroup>
+      <thead><tr><th>No</th><th>W</th><th>우선</th><th>단계</th><th>진행</th><th>외주처</th><th>품번</th><th>품명</th><th>수정 내용 (요약)</th><th>의뢰</th><th>완료 예정</th><th>일정</th><th>확인 T/O</th><th>수정처 · 담당</th><th>첨부</th><th>점검</th></tr></thead>
+      <tbody>${rows.map((w, i) => `<tr class="${WO_OPEN.includes(w.status) ? '' : 'done'}"><td class="c">${i + 1}</td><td><b>W${w.id}</b></td><td class="c">${esc(w.priority || '')}</td><td>${esc(w.status)}</td><td class="c">${w.done}/${w.total}</td>
+        <td>${esc(cut(w.vendor, 18))}</td><td>${esc(w.pn_label || w.part_no)}</td><td>${esc(cut(w.part_name, 22))}</td><td>${esc(line(w))}</td><td class="c">${md(w.req_date)}</td><td class="c">${md(w.plan_end || w.due) || '-'}</td>
+        <td class="${w.delay ? 'ng' : ''}"><b>${esc(w.delay || w.soon || '')}</b></td><td class="c">${md(w.to_date)}${w.to_result ? ' ' + esc(w.to_result) : ''}</td><td>${esc(cut([w.shop, w.worker].filter(Boolean).join(' · '), 20))}</td>
+        <td class="c">${att(w.files)}</td><td class="c">□</td></tr>`).join('') || '<tr><td colspan="16">진행 중인 수정 의뢰가 없습니다</td></tr>'}</tbody></table>
+    <div class="foot">진행 중 + 최근 2주 완료(회색) · 일정: 지연 = 완료 예정(없으면 요청 납기) 지남 · 첨부: 대 = 개선 대책서, 지 = 수정 지시서, 캡 = 수정 사항 캡처 · 점검칸은 회의 때 체크 · 현지 금형 육성 관리</div></div>`);
 }
 function woPrintList(rows) {
   woPrint(`<div class="ps"><h1>금형 수정 작업 목록 <span>${esc(woState.car || '전체 차종')} · ${iso(TODAY)}</span></h1>
@@ -1269,6 +1409,11 @@ function buildWoDemo(D) {
       plan_end: addDays(-21), end_date: addDays(-21), to_date: addDays(-15), to_result: 'OK' },
       [{ issue_id: 4, area: '취출 시 도그하우스 파손', method: '도그하우스 구배 확대, 취출 블록 추가', done: 1 }]),
   ];
+  const ring = [{ t: 'ellipse', a: { x: 0.32, y: 0.6 }, b: { x: 0.5, y: 0.82 }, c: 'r' }, { t: 'arrow', a: { x: 0.72, y: 0.9 }, b: { x: 0.5, y: 0.76 }, c: 'r', label: '수정부위' }];
+  D.wos[0].files = [{ id: 101, kind: '대책서', name: '측면 BURR 발생 개선 대책서.pptx', size: 845000, is_image: false, w: 0, h: 0, marks: [], dl: '', open: '' },
+    { id: 102, kind: '지시서', name: '금형 수정 지시서_MR-2611-07.png', size: 240000, is_image: true, w: 1600, h: 1130, marks: ring, url: demoSheet(), marked: '', dl: '', open: '' }];
+  D.wos[1].files = [{ id: 103, kind: '수정사항', name: '코어 가공 후.jpg', size: 410000, is_image: true, w: 1600, h: 1200, url: demoPhoto('after'),
+    marks: [{ t: 'ellipse', a: { x: 0.25, y: 0.33 }, b: { x: 0.47, y: 0.66 }, c: 'b' }], marked: '', dl: '', open: '' }];
 }
 function woDemoFlags(w) {
   const before = ['접수', '검토', '수정중'], t = iso(TODAY), target = w.plan_end || w.due;
@@ -1281,17 +1426,26 @@ function woDemoFlags(w) {
   else if (w.status === 'T/O확인' && w.to_date && !w.to_result && days(w.to_date) >= 0 && days(w.to_date) <= 3) soon = days(w.to_date) === 0 ? '오늘 확인 T/O' : `T/O D-${days(w.to_date)}`;
   return { delay, soon };
 }
+function demoSheet() {   // 예시 '금형 수정 지시서' 캡처 그림
+  const rows = [['품번', '86511-NX200', '금형', 'NX5-B01'], ['수정 부위', '측면 코어 · 파팅면', '납기', '완료 예정일까지'], ['수정 내용', '재습합 · 라이너 0.05 보강', '확인', '현지 T/O']];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1130"><rect width="1600" height="1130" fill="#ffffff"/><text x="800" y="110" font-size="64" font-weight="700" text-anchor="middle" font-family="sans-serif" fill="#17202b">금형 수정 지시서 (예시)</text>
+    ${rows.map((r, i) => r.map((t, j) => `<rect x="${120 + j * 340}" y="${200 + i * 120}" width="340" height="120" fill="${j % 2 ? '#fff' : '#eef1f5'}" stroke="#555" stroke-width="3"/><text x="${140 + j * 340}" y="${272 + i * 120}" font-size="34" font-family="sans-serif" fill="#17202b">${t}</text>`).join('')).join('')}
+    <rect x="120" y="600" width="1360" height="440" fill="#3a4048"/><rect x="300" y="680" width="1000" height="280" rx="40" fill="#9aa3ad"/><text x="800" y="1010" font-size="30" text-anchor="middle" font-family="sans-serif" fill="#c9d1d9">수정 부위 그림</text></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
 function woDemoRow(w) {
-  const D = DEMO.local, m = D.molds.find(x => x.id === w.mold_id) || {}, its = w.items;
+  const D = DEMO.local, m = D.molds.find(x => x.id === w.mold_id) || {}, its = w.items, wf = w.files || [];
   const ph = D.photos.filter(p => its.some(x => x.issue_id === p.issue)).sort((a, b) => (b.grp === 'before') - (a.grp === 'before') || (b.marks.length > 0) - (a.marks.length > 0));
   return { ...w, car: m.car, vendor: m.vendor, part_no: m.part_no, part_name: m.part_name, pn_label: m.pn_label || '', mold_no: m.mold_no || '', asset_no: m.asset_no || '',
     mold_maker: m.mold_maker || '', item: m.item || '', done: its.filter(x => x.done).length, total: its.length,
-    issues: [...new Set(its.filter(x => x.issue_id).map(x => x.issue_id))], ...woDemoFlags(w), thumb: ph[0] || null };
+    issues: [...new Set(its.filter(x => x.issue_id).map(x => x.issue_id))], ...woDemoFlags(w),
+    files: Object.fromEntries(Object.keys(WO_FILE).map(k => [k, wf.filter(f => f.kind === k).length])), thumb: ph[0] || wf.find(f => f.is_image) || null };
 }
 function woDemoList(car, status, q) {
   let rows = DEMO.local.wos.map(woDemoRow).filter(w => !car || w.car === car);
   if (status === 'open' || status === 'late') rows = rows.filter(w => WO_OPEN.includes(w.status));
   if (status === 'late') rows = rows.filter(w => w.delay);
+  else if (status === 'summary') rows = rows.filter(w => WO_OPEN.includes(w.status) || (['완료', '취소'].includes(w.status) && w.end_date && days(w.end_date) >= -14));
   else if (status && !['open', 'all'].includes(status)) rows = rows.filter(w => w.status === status);
   if (q) { const k = q.toLowerCase(); rows = rows.filter(w => [w.part_no, w.part_name, w.title, w.doc_no, w.vendor, w.shop, ...w.items.map(x => x.area + ' ' + x.method)].join(' ').toLowerCase().includes(k)); }
   const pri = { '상': 0, '중': 1, '하': 2 };
@@ -1303,7 +1457,8 @@ function woDemoCounts(car) {
   WO_STAGES.forEach(s => { stages[s] = rows.filter(w => w.status === s).length; });
   const tgt = (w) => w.plan_end || w.due;
   return { stages, open: rows.filter(w => WO_OPEN.includes(w.status)).length, late: rows.filter(w => w.delay).length, soon: rows.filter(w => w.soon).length,
-    week: rows.filter(w => ['접수', '검토', '수정중'].includes(w.status) && tgt(w) && days(tgt(w)) >= 0 && days(tgt(w)) <= 7).length, total: rows.length };
+    week: rows.filter(w => ['접수', '검토', '수정중'].includes(w.status) && tgt(w) && days(tgt(w)) >= 0 && days(tgt(w)) <= 7).length, total: rows.length,
+    to_wait: rows.filter(w => ['수정완료', 'T/O확인'].includes(w.status) && !w.to_result).length, done_recent: rows.filter(w => w.status === '완료' && w.end_date && days(w.end_date) >= -14).length };
 }
 function woDemoApi(parts, p, body) {
   const D = DEMO.local;
@@ -1312,12 +1467,23 @@ function woDemoApi(parts, p, body) {
   if (parts[1] === 'export') return { ok: true, demo: true };
   if (parts[1] === 'add') { const id = Math.max(0, ...D.wos.map(w => w.id)) + 1, { items, note, mold_id, ...f } = body;
     D.wos.push({ id, mold_id: +mold_id, note: '', ...f, status: f.status || '접수', items: (items || []).map((x, i) => ({ ...x, id: id * 10 + i, done: x.done ? 1 : 0 })) }); return { ok: true, id }; }
+  if (parts[1] === 'file') {
+    const own = D.wos.find(x => (x.files || []).some(f => f.id === +parts[2])), f = own && own.files.find(x => x.id === +parts[2]);
+    if (!f) throw new Error('첨부가 없습니다');
+    if (parts[3] === 'del') { own.files = own.files.filter(x => x !== f); return { ok: true }; }
+    if (parts[3] === 'open') return { ok: true, opened: false };
+    if (body.marks) f.marks = body.marks;
+    return { ok: true, file: { ...f } };
+  }
   const w = D.wos.find(x => x.id === +parts[1]);
   if (!w) throw new Error(`W${parts[1]} 이 없습니다`);
+  if (parts[2] === 'file') { const id = 900 + Math.floor(Math.random() * 99999), img = /^data:image\//.test(body.data || '');
+    const f = { id, kind: body.kind, name: body.name, size: Math.round((body.data || '').length * 0.75), is_image: img, w: body.w || 1600, h: body.h || 1200, marks: [], url: img ? body.data : '', marked: '', dl: '', open: '' };
+    (w.files = w.files || []).push(f); return { ok: true, file: { ...f } }; }
   if (!body) { const m = D.molds.find(x => x.id === w.mold_id), brief = (r) => ({ id: r.id, problem: r.problem, status: r.status, importance: r.importance, photos: D.photos.filter(ph => ph.issue === r.id) });
     return { wo: woDemoRow(w), mold: m, items: w.items.map(x => ({ ...x, issue: x.issue_id && D.issues.find(i => i.id === x.issue_id) ? brief(D.issues.find(i => i.id === x.issue_id)) : null })),
       issues: D.issues.filter(i => i.mold_id === w.mold_id).map(i => ({ id: i.id, problem: i.problem, countermeasure: i.countermeasure, status: i.status, importance: i.importance })),
-      log: [{ at: w.req_date + 'T09:00', what: '접수', note: '등록' }, ...(w.status !== '접수' ? [{ at: addDays(-1) + 'T17:00', what: `접수 → ${w.status}`, note: '' }] : [])], stages: WO_STAGES, kinds: WO_KINDS }; }
+      files: (w.files || []).map(f => ({ ...f })), log: [{ at: w.req_date + 'T09:00', what: '접수', note: '등록' }, ...(w.status !== '접수' ? [{ at: addDays(-1) + 'T17:00', what: `접수 → ${w.status}`, note: '' }] : [])], stages: WO_STAGES, kinds: WO_KINDS }; }
   if (parts[2] === 'del') { D.wos = D.wos.filter(x => x !== w); return { ok: true }; }
   if (parts[2] === 'item') { const it = w.items.find(x => x.id === +body.id); if (it) it.done = body.done ? 1 : 0; return { ok: true, items: w.items, done: w.items.filter(x => x.done).length, total: w.items.length }; }
   const { items, note, ...f } = body; Object.assign(w, f);
@@ -1532,7 +1698,7 @@ let searchAfterIME = false;   // 한글 조합 중 Enter
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) { searchAfterIME = true; e.preventDefault(); } });
 $('#q').addEventListener('compositionend', () => { if (searchAfterIME) { searchAfterIME = false; setTimeout(runSearch, 0); } });
 $('#up-btn').addEventListener('click', () => { const R = parseHash(); lmImport(R.k === 'car' ? R.a : ''); });
-const APP_VERSION = '2026-12-01.1';   // localmold/webapp.py 의 APP_VERSION 과 같게
+const APP_VERSION = '2026-12-01.2';   // localmold/webapp.py 의 APP_VERSION 과 같게
 function showFatal(msg) {
   const V = $('#view'); if (!V) return;
   V.className = 'view';

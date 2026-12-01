@@ -510,7 +510,7 @@ class WorkOrderTest(unittest.TestCase):
         p = W.export(c, self.cfg, "CUV", status="all", today=TODAY)
         import openpyxl
         wb = openpyxl.load_workbook(p)
-        self.assertEqual(wb.sheetnames, ["금형 수정 진행", "수정 항목"])
+        self.assertEqual(wb.sheetnames, ["요약", "금형 수정 진행", "수정 항목"])
         ws = wb["금형 수정 진행"]
         self.assertEqual((ws.cell(4, 1).value, ws.cell(5, 1).value, ws.cell(5, 18).value), ("W번호", f"W{b}", "수정 11일 지연"))
         self.assertEqual(len(ws._images), 1)
@@ -520,6 +520,83 @@ class WorkOrderTest(unittest.TestCase):
         W.delete(c, a)
         self.assertIsNone(W.get(c, a))
         self.assertEqual(c.execute("SELECT COUNT(*) FROM lm_wo_items WHERE wo_id=?", (a,)).fetchone()[0], 0)
+
+
+class WorkOrderFilesTest(unittest.TestCase):
+    """금형 수정 첨부 (개선 대책서 · 수정 지시서 · 수정 사항 캡처) + 진행 점검표(요약)."""
+    def setUp(self):
+        from localmold import wo as W
+        self.W = W
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.cfg = mkcfg(self.d)
+        self.c = L.connect(self.cfg["db_path"])
+        mid, _ = L.upsert_mold(self.c, "CUV", "ASHA-9", "86511-BN000", part_name="COVER")
+        self.c.commit()
+        self.mid = mid
+
+    def tearDown(self):
+        self.c.close()
+        self.tmp.cleanup()
+
+    def test_files(self):
+        W, c = self.W, self.c
+        wid = W.add(c, self.mid, [{"area": "게이트", "method": "확대"}], today=TODAY)
+        cap = W.add_file(c, self.cfg, wid, "지시서", "image.png", png((250, 250, 250), (3000, 2000)))
+        jpg = io.BytesIO()
+        from PIL import Image
+        Image.new("RGB", (800, 600), (90, 90, 90)).save(jpg, "JPEG")
+        pho = W.add_file(c, self.cfg, wid, "수정사항", "가공 후.jpg", jpg.getvalue())
+        doc = W.add_file(c, self.cfg, wid, "대책서", "BURR 개선 대책서.pptx", b"PK\x03\x04 fake pptx")
+        self.assertIsNone(W.add_file(c, self.cfg, wid, "대책서", "다른 이름.pptx", b"PK\x03\x04 fake pptx"))   # 같은 파일
+        f = W.get_file(c, cap)
+        self.assertEqual((f["is_image"], f["w"], f["h"], Path(f["path"]).suffix), (1, 2400, 1600, ".png"))   # 캡처는 PNG, 2400 까지
+        self.assertEqual(Path(W.get_file(c, pho)["path"]).suffix, ".jpg")
+        d = W.get_file(c, doc)
+        self.assertEqual((d["is_image"], d["name"], Path(d["path"]).read_bytes()), (0, "BURR 개선 대책서.pptx", b"PK\x03\x04 fake pptx"))
+        self.assertEqual(W.file_counts(c, wid), {"대책서": 1, "지시서": 1, "수정사항": 1})
+        r = W.row_dict(c, W.get(c, wid), TODAY)
+        self.assertEqual((r["files"]["지시서"], r["thumb"]["id"]), (1, cap))        # 문제점 사진이 없으면 캡처가 썸네일
+        W.set_file_marks(c, self.cfg, cap, [{"t": "ellipse", "a": {"x": .1, "y": .1}, "b": {"x": .3, "y": .3}, "c": "r"}], png((255, 0, 0)))
+        self.assertTrue(Path(W.get_file(c, cap)["marked_path"]).is_file())
+        self.assertRaises(ValueError, W.set_file_marks, c, self.cfg, doc, [], None)
+        W.set_file_kind(c, pho, "지시서")
+        self.assertEqual(W.file_counts(c, wid)["지시서"], 2)
+        self.assertEqual([x["kind"] for x in W.files(c, wid)], ["대책서", "지시서", "지시서"])
+        self.assertIn("첨부", " ".join(x["note"] for x in W.log(c, wid)))
+        W.remove_file(c, doc)
+        self.assertFalse(Path(d["path"]).exists())
+        paths = [Path(x["path"]) for x in W.files(c, wid)]
+        W.delete(c, wid)
+        self.assertFalse(any(p.exists() for p in paths))
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM lm_wo_files").fetchone()[0], 0)
+        self.assertRaises(ValueError, W.add_file, c, self.cfg, 999, "지시서", "a.png", png())
+
+    def test_summary(self):
+        W, c = self.W, self.c
+        a = W.add(c, self.mid, [{"area": "A"}], today=TODAY, plan_end="11/10", title="게이트 확대 및 러너 밸런스 조정을 위한 코어 가공과 사상 · 랩핑 후 습합 재확인, 냉각 채널 버블러 추가 검토")
+        b = W.add(c, self.mid, [{"area": "B"}, {"area": "B2"}], today=TODAY, status="수정완료", end_date="11/11")
+        old = W.add(c, self.mid, [{"area": "C"}], today=TODAY, status="완료", end_date="10/01")
+        new = W.add(c, self.mid, [{"area": "D"}], today=TODAY, status="완료", end_date="11/05")
+        W.add_file(c, self.cfg, a, "대책서", "x.pdf", b"%PDF-1.4")
+        ids = [r["id"] for r in W.listing(c, status="summary", today=TODAY)]
+        self.assertEqual(set(ids), {a, b, new})                                   # 2주 넘은 완료는 빠짐
+        cnt = W.counts(c, today=TODAY)
+        self.assertEqual((cnt["to_wait"], cnt["done_recent"], cnt["late"]), (1, 1, 1))
+        rows = {r["id"]: r for r in W.listing(c, status="summary", today=TODAY)}
+        line = W.summary_line(rows[a])
+        self.assertTrue(line.endswith("…") and len(line) == 46)
+        self.assertEqual(W.summary_line(rows[b]), "B 외 1")
+        import openpyxl
+        wb = openpyxl.load_workbook(W.export(c, self.cfg, "CUV", today=TODAY))
+        self.assertEqual(wb.sheetnames[0], "요약")
+        ws = wb["요약"]
+        self.assertTrue(ws["A1"].value.startswith("금형 수정 진행 점검표"))
+        self.assertIn("확인 T/O 대기 1", ws["A2"].value)
+        self.assertEqual([ws.cell(5 + i, 2).value for i in range(3)], [f"W{a}", f"W{b}", f"W{new}"])
+        self.assertEqual((ws.cell(5, 15).value, ws.cell(5, 12).value), ("대", "수정 2일 지연"))
+        self.assertTrue(ws.sheet_properties.pageSetUpPr.fitToPage and ws.page_setup.fitToHeight == 1)
+        self.assertEqual(wb["금형 수정 진행"].cell(4, 24).value, "첨부")
 
 
 class ShortcutTest(unittest.TestCase):
@@ -631,6 +708,19 @@ class LocalApiTest(unittest.TestCase):
         self.assertEqual(self.get(f"mold/{mid}")["wos"][0]["id"], wid)
         self.assertTrue(self.post("wo/export", {"status": "all"})["path"].endswith(".xlsx"))
         self.assertEqual(self.get("summary")["wo"]["open"], 1)
+        fu = self.post(f"wo/{wid}/file", {"kind": "대책서", "name": "개선 대책서.pdf", "data": base64.b64encode(b"%PDF-1.4 test").decode()})["file"]
+        self.assertEqual((fu["is_image"], fu["kind"]), (False, "대책서"))
+        got = urllib.request.urlopen(self.base + fu["dl"])
+        self.assertEqual((got.headers["Content-Type"], got.read()), ("application/pdf", b"%PDF-1.4 test"))
+        self.assertIn("attachment", got.headers["Content-Disposition"])
+        cap = self.post(f"wo/{wid}/file", {"kind": "지시서", "name": "image.png", "data": url})["file"]
+        self.assertTrue(cap["is_image"] and urllib.request.urlopen(self.base + cap["url"]).read().startswith(b"\x89PNG"))
+        self.assertEqual([f["kind"] for f in self.get(f"wo/{wid}")["files"]], ["대책서", "지시서"])
+        self.assertEqual(self.get("wo")["wos"][0]["files"], {"대책서": 1, "지시서": 1, "수정사항": 0})
+        self.assertFalse(self.post(f"wo/file/{fu['id']}/open", {})["opened"])           # Windows 가 아니면 화면이 내려받기로
+        self.post(f"wo/file/{fu['id']}/del", {})
+        self.assertEqual(len(self.get(f"wo/{wid}")["files"]), 1)
+        self.assertEqual(len(self.get("wo?status=summary")["wos"]), 1)
         ico = urllib.request.urlopen(self.base + "/favicon.ico")
         self.assertEqual((ico.headers["Content-Type"], ico.read(4)), ("image/x-icon", b"\x00\x00\x01\x00"))
 
