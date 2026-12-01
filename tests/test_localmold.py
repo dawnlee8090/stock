@@ -444,6 +444,84 @@ class MasterListTest(unittest.TestCase):
         self.assertEqual(len(L.molds(self.c, "ZZ9e")), 5)                    # 문제점으로 금형이 늘지 않음
 
 
+class WorkOrderTest(unittest.TestCase):
+    """금형 수정 의뢰 (W번호): 등록 · 날짜로 단계 맞추기 · 문제점 연동 · 항목 체크 · 일정 표시 · 엑셀."""
+    def setUp(self):
+        from localmold import wo as W
+        self.W = W
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.cfg = mkcfg(self.d)
+        self.c = L.connect(self.cfg["db_path"])
+        L.import_issues(self.c, "CUV", V4_ROWS, today=TODAY)
+        self.iss = {r["problem"]: r for r in L.issues(self.c, "CUV")}
+        self.mid = self.iss["측면 BURR 재발"]["mold_id"]
+
+    def tearDown(self):
+        self.c.close()
+        self.tmp.cleanup()
+
+    def test_flow_and_issue_sync(self):
+        W, c = self.W, self.c
+        rec = self.iss["측면 BURR 재발"]                     # 대책수립 (T/O NG)
+        self.assertEqual(rec["status"], "대책수립")
+        wid = W.add(c, self.mid, [{"issue_id": rec["id"]}, {"area": "게이트", "method": "게이트 0.5 확대"}], today=TODAY,
+                    plan_end="11/10", shop="현지 공장", doc_no="MR-01")
+        w = W.get(c, wid)
+        self.assertEqual((w["status"], w["req_date"], w["priority"], w["title"]), ("접수", "2026-11-12", "중", "파팅 보강"))
+        self.assertEqual([x["area"] for x in W.items(c, wid)], ["측면 BURR 재발", "게이트"])
+        self.assertEqual(W.delay_of(w, TODAY), "수정 2일 지연")
+        w, _ = W.update(c, wid, start_date="11/11", today=TODAY)                    # 착수일 → 수정중
+        self.assertEqual(w["status"], "수정중")
+        w, ch = W.update(c, wid, end_date="11/12", plan_end="11/12", today=TODAY)   # 완료일 → 수정완료 + 문제점 대책적용
+        self.assertEqual((w["status"], ch), ("수정완료", [rec["id"]]))
+        self.assertEqual(L.get_issue(c, rec["id"])["status"], "대책적용")
+        self.assertEqual(W.soon_of(w, TODAY), "확인 T/O 일정 필요")
+        w, _ = W.update(c, wid, to_date="11/14", today=TODAY)
+        self.assertEqual((w["status"], W.soon_of(w, TODAY)), ("T/O확인", "T/O D-2"))
+        w, ch = W.update(c, wid, to_result="NG", today=TODAY)                       # NG → 재수정, 문제점 대책수립
+        self.assertEqual((w["status"], L.get_issue(c, rec["id"])["status"], L.get_issue(c, rec["id"])["to_result"]), ("수정중", "대책수립", "NG"))
+        self.assertRaises(ValueError, W.update, c, wid, status="완료", today=TODAY)
+        w, ch = W.update(c, wid, end_date="11/13", to_result="OK", today=TODAY)       # OK → 완료, 문제점 효과확인 + OK
+        i = L.get_issue(c, rec["id"])
+        self.assertEqual((w["status"], i["status"], i["to_result"]), ("완료", "효과확인", "OK"))
+        logs = [(x["from_status"], x["to_status"]) for x in W.log(c, wid)]
+        self.assertIn(("T/O확인", "수정중"), logs)
+        self.assertIn("W" + str(wid), L.get_issue(c, rec["id"])["note"])
+
+    def test_items_listing_export_and_api(self):
+        W, c = self.W, self.c
+        a = W.add(c, self.mid, [{"area": "A", "method": "a"}, {"area": "B", "method": "b"}], today=TODAY, plan_end="11/14", priority="하")
+        b = W.add(c, self.mid, [{"issue_id": self.iss["측면 BURR 재발"]["id"]}], today=TODAY, plan_end="11/01", priority="상")
+        W.add(c, self.mid, [{"area": "C"}], today=TODAY, status="완료")
+        its = W.items(c, a)
+        W.set_item(c, a, its[1]["id"], done=True, today=TODAY)
+        W.replace_items(c, a, [{"id": its[1]["id"], "area": "B", "method": "b", "done": True}, {"area": "N", "method": "new"}])
+        self.assertEqual([(x["area"], x["done"]) for x in W.items(c, a)], [("B", 1), ("N", 0)])
+        rows = W.listing(c, "CUV", today=TODAY)
+        self.assertEqual([r["id"] for r in rows], [b, a])                     # 지연 먼저, 완료는 빠짐
+        self.assertEqual((rows[1]["done"], rows[1]["total"], rows[1]["soon"]), (1, 2, "완료 D-2"))
+        self.assertEqual(len(W.listing(c, "CUV", status="all", today=TODAY)), 3)
+        self.assertEqual([r["id"] for r in W.listing(c, status="late", today=TODAY)], [b])
+        self.assertEqual(W.listing(c, q="new", today=TODAY)[0]["id"], a)       # 항목 내용으로도 검색
+        cnt = W.counts(c, today=TODAY)
+        self.assertEqual((cnt["open"], cnt["late"], cnt["stages"]["완료"]), (2, 1, 1))
+        L.save_photo(c, self.cfg, self.iss["측면 BURR 재발"]["id"], png(), "before")
+        p = W.export(c, self.cfg, "CUV", status="all", today=TODAY)
+        import openpyxl
+        wb = openpyxl.load_workbook(p)
+        self.assertEqual(wb.sheetnames, ["금형 수정 진행", "수정 항목"])
+        ws = wb["금형 수정 진행"]
+        self.assertEqual((ws.cell(4, 1).value, ws.cell(5, 1).value, ws.cell(5, 18).value), ("W번호", f"W{b}", "수정 11일 지연"))
+        self.assertEqual(len(ws._images), 1)
+        self.assertEqual(wb["수정 항목"].max_row, 1 + 2 + 1 + 1)
+        self.assertEqual(len(W.for_issue(c, self.iss["측면 BURR 재발"]["id"])), 1)
+        self.assertEqual(len(W.for_mold(c, self.mid)), 3)
+        W.delete(c, a)
+        self.assertIsNone(W.get(c, a))
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM lm_wo_items WHERE wo_id=?", (a,)).fetchone()[0], 0)
+
+
 class ShortcutTest(unittest.TestCase):
     def test_shortcut_command(self):
         import os
@@ -540,6 +618,19 @@ class LocalApiTest(unittest.TestCase):
         self.assertEqual(self.get("top?car=CUV&limit=3")["issues"][0]["id"], s["top"][0]["id"])
         self.assertEqual(self.get("find?q=" + urllib.parse.quote("싱크"))["issues"][0]["problem"], "리브 싱크")
         self.assertIn("localmold", self.get("ping")["app"])
+        # 금형 수정 의뢰 API
+        wid = self.post("wo/add", {"mold_id": mid, "items": [{"area": "게이트", "method": "확대"}], "plan_end": "2030-01-01", "shop": "현지"})["id"]
+        lst = self.get("wo")
+        self.assertEqual((lst["wos"][0]["id"], lst["counts"]["open"]), (wid, 1))
+        d = self.get(f"wo/{wid}")
+        self.assertEqual((d["wo"]["shop"], len(d["items"]), d["mold"]["id"]), ("현지", 1, mid))
+        it = self.post(f"wo/{wid}/item", {"id": d["items"][0]["id"], "done": True})
+        self.assertEqual((it["done"], it["total"]), (1, 1))
+        r = self.post(f"wo/{wid}", {"start_date": "2029-12-20", "note": "착수", "items": [{"id": d["items"][0]["id"], "area": "게이트", "method": "확대", "done": True}, {"area": "냉각", "method": "버블러"}]})
+        self.assertEqual((r["wo"]["status"], r["wo"]["total"]), ("수정중", 2))
+        self.assertEqual(self.get(f"mold/{mid}")["wos"][0]["id"], wid)
+        self.assertTrue(self.post("wo/export", {"status": "all"})["path"].endswith(".xlsx"))
+        self.assertEqual(self.get("summary")["wo"]["open"], 1)
         ico = urllib.request.urlopen(self.base + "/favicon.ico")
         self.assertEqual((ico.headers["Content-Type"], ico.read(4)), ("image/x-icon", b"\x00\x00\x01\x00"))
 

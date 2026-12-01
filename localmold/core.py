@@ -140,6 +140,8 @@ def connect(db_path) -> sqlite3.Connection:
 
 def ensure(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    from . import wo                              # 금형 수정 의뢰 (W번호) 표
+    wo.ensure(conn)
     have = {r[1] for r in conn.execute("PRAGMA table_info(lm_molds)")}
     for col in MASTER_FIELDS:                     # 예전 DB 에 마스터리스트 칸 추가
         if col not in have:

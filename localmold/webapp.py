@@ -16,13 +16,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import core as LM
+from . import wo as WO
 from .config import load_config
 
 WEB = Path(__file__).parent / "web" / "index.html"
 ICON = Path(__file__).parent / "web" / "localmold.ico"
 # 화면(index.html 의 APP_VERSION)과 같이 올린다. 다르면 화면이 '앱을 다시 켜 주세요' 안내를 띄우고,
 # 새로 실행할 때 예전 엔진이 켜져 있으면 끄고 새로 시작한다.
-APP_VERSION = "2026-11-25.1"
+APP_VERSION = "2026-12-01.1"
 SKELETON_HEAD = ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
                  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
                  '<style>:root{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>'
@@ -83,8 +84,65 @@ class Data:
             by_car.setdefault(car, {})[s] = n
         for x in cars:
             x["stages"] = by_car.get(x["car"], {})
+        wos = [w for w in WO.listing(c, status="open") if w["delay"] or w["soon"]][:8]
         return {"cars": cars, "total": tot, "stages": stages, "phone_page": self.cfg.get("phone_page", ""),
-                "top": [r | {"thumb": self._photo(thumbs[r["id"]]) if r["id"] in thumbs else None} for r in top]}
+                "top": [r | {"thumb": self._photo(thumbs[r["id"]]) if r["id"] in thumbs else None} for r in top],
+                "wo": WO.counts(c), "wo_alerts": [self._wo(w) for w in wos]}
+
+    # ---- 금형 수정 의뢰 (W번호) ----
+    def _wo(self, w: dict) -> dict:
+        return w | {"thumb": self._photo(w["thumb"]) if w.get("thumb") else None}
+
+    def wo_list(self, c, q: dict) -> dict:
+        g = lambda k: (q.get(k) or [""])[0]
+        rows = WO.listing(c, g("car") or None, g("vendor") or None, status=g("status") or "open", q=g("q") or None)
+        return {"wos": [self._wo(w) for w in rows], "counts": WO.counts(c, g("car") or None), "cars": [x["car"] for x in LM.cars(c)],
+                "stages": WO.STATUSES, "kinds": WO.KINDS}
+
+    def wo_detail(self, c, wid: int) -> dict:
+        r = WO.get(c, wid)
+        if not r:
+            raise KeyError(f"W{wid} 수정 의뢰가 없습니다")
+        w = self._wo(WO.row_dict(c, r))
+        its = []
+        for x in WO.items(c, wid):
+            i = LM.get_issue(c, x["issue_id"]) if x["issue_id"] else None
+            its.append(dict(x) | {"issue": {"id": i["id"], "problem": i["problem"], "status": i["status"], "importance": i["importance"],
+                                            "photos": [self._photo(p) for p in LM.photos(c, i["id"])]} if i else None})
+        logs = [{"at": x["at"], "what": (f"{x['from_status']} → {x['to_status']}" if x["from_status"] and x["from_status"] != x["to_status"]
+                                         else (x["to_status"] if not x["from_status"] and x["to_status"] else "")), "note": x["note"]}
+                for x in WO.log(c, wid)]
+        return {"wo": w, "items": its, "mold": dict(LM.get_mold(c, r["mold_id"]) or {}), "log": logs,
+                "issues": self._mold_issues(c, r["mold_id"]), "stages": WO.STATUSES, "kinds": WO.KINDS}
+
+    @staticmethod
+    def _mold_issues(c, mid: int) -> list:
+        return [{"id": i["id"], "problem": i["problem"], "countermeasure": i["countermeasure"], "status": i["status"],
+                 "importance": i["importance"]} for i in LM.issues(c, mold_id=mid)]
+
+    def wo_post(self, c, path: list[str], body: dict) -> dict:
+        f = {k: body[k] for k in WO.FIELDS if k in body}
+        if path[1] == "export":
+            p = WO.export(c, self.cfg, str(body.get("car") or "") or None, status=str(body.get("status") or "open"))
+            if os.name == "nt":
+                os.startfile(str(p.resolve()))  # type: ignore[attr-defined]
+            return {"ok": True, "path": str(p.resolve())}
+        if path[1] == "add":
+            wid = WO.add(c, int(body["mold_id"]), body.get("items") or [], note=str(body.get("note") or "").strip(), **f)
+            return {"ok": True, "id": wid}
+        wid = int(path[1])
+        if path[2] == "del":
+            WO.delete(c, wid)
+            return {"ok": True}
+        if path[2] == "item":
+            its = WO.set_item(c, wid, int(body["id"]) if body.get("id") else None, delete=bool(body.get("del")),
+                              **{k: body[k] for k in ("area", "method", "issue_id", "done") if k in body})
+            r = WO.row_dict(c, WO.get(c, wid), with_thumb=False)
+            return {"ok": True, "items": [dict(x) for x in its], "done": r["done"], "total": r["total"]}
+        if "items" in body:
+            WO.replace_items(c, wid, body.get("items") or [])
+        r, changed = WO.update(c, wid, note=str(body.get("note") or "").strip() or None, **f)
+        return {"ok": True, "wo": self._wo(WO.row_dict(c, WO.get(c, wid))), "changed": changed}
 
     def top(self, c, q: dict) -> dict:
         car = (q.get("car") or [""])[0] or None
@@ -125,7 +183,7 @@ class Data:
         out = []
         for r in LM.issues(c, mold_id=mid):
             out.append(self._row(r) | {"photo_list": [self._photo(p) for p in LM.photos(c, r["id"])]})
-        return {"mold": ms, "issues": out}
+        return {"mold": ms, "issues": out, "wos": WO.for_mold(c, mid)}
 
     def issue(self, c, iid: int) -> dict:
         r = LM.get_issue(c, iid)
@@ -135,10 +193,13 @@ class Data:
         logs = [{"at": x["at"], "what": _log_what(x), "note": x["note"]} for x in LM.log(c, iid)]
         return {"issue": self._row(r), "mold": dict(LM.get_mold(c, r["mold_id"]) or {}),
                 "photos": [self._photo(p) for p in LM.photos(c, iid)], "previous": dict(prev) if prev else None,
-                "log": logs, "guide": LM.guide_text(r["defect_type"]) if r["defect_type"] in LM.GUIDE else ""}
+                "log": logs, "guide": LM.guide_text(r["defect_type"]) if r["defect_type"] in LM.GUIDE else "",
+                "wos": WO.for_issue(c, iid)}
 
     def post(self, c, path: list[str], body: dict) -> dict:
         fields = {k: body[k] for k in LM.ISSUE_FIELDS if k in body}
+        if path[0] == "wo":
+            return self.wo_post(c, path, body)
         if path[0] == "export":
             car = str(body.get("car") or "")
             if not car:
@@ -253,6 +314,10 @@ def make_handler(data: Data, port: int):
                         return self._json(data.mold(c, int(parts[1])))
                     if parts[0] == "issue" and len(parts) == 2:
                         return self._json(data.issue(c, int(parts[1])))
+                    if parts == ["wo"]:
+                        return self._json(data.wo_list(c, q))
+                    if parts[0] == "wo" and len(parts) == 2:
+                        return self._json(data.wo_detail(c, int(parts[1])))
                 finally:
                     c.close()
                 return self._send(404, b"not found", "text/plain")

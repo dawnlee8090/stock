@@ -4,6 +4,7 @@
     python -m localmold shortcut                    바탕화면 · 시작 메뉴에 앱 아이콘 만들기 (Windows)
     python -m localmold import <엑셀/CSV> --car ..  외주처 엑셀 · 통합 리스트 · 금형 리스트 가져오기 (자동 구분)
     python -m localmold cars | molds | list | show | set | top | snapshot | phone-import | export | from-mailhub
+    python -m localmold wo list | show | add | set | export      금형 수정 의뢰 (W번호) 진행 · 일정
 """
 from __future__ import annotations
 
@@ -131,6 +132,8 @@ def run(args, cfg, conn):
         res = LM.from_mailhub(conn, cfg, src)
         _out(f"업무 비서({src})에서 옮김: " + ", ".join(f"{k} {v}" for k, v in res.items()))
         return
+    if a == "wo":
+        return run_wo(args, cfg, conn)
     if a == "shortcut":
         from .shortcut import make
         for path in make(start_menu=not args.desktop_only):
@@ -147,6 +150,84 @@ def run(args, cfg, conn):
             alert("[현지 금형 육성 관리] 앱 엔진이 멈췄습니다. 아래 내용을 캡처해서 Claude 에게 보내 주세요.\n\n"
                   + traceback.format_exc(), _out)
             raise SystemExit(1)
+        return
+
+
+def run_wo(args, cfg, conn):
+    """금형 수정 의뢰 (W번호)."""
+    from . import wo as WO
+    a = args.wo_cmd
+    if a == "list":
+        rows = WO.listing(conn, args.car, args.vendor, status=args.status, q=args.q)
+        if args.json:
+            _out(json.dumps([r | {"thumb": None} for r in rows], ensure_ascii=False, indent=1, default=str))
+            return
+        for r in rows:
+            flag = r["delay"] or r["soon"]
+            _out(f"W{r['id']:<4} {r['status']:<5} {r['priority'] or '-'} {r['vendor']:<14} {(r['pn_label'] or r['part_no']):<16} "
+                 f"{r['done']}/{r['total']} 완료예정 {r['plan_end'] or r['due'] or '-'} {r['title'][:36]}{'  ← ' + flag if flag else ''}")
+        c = WO.counts(conn, args.car)
+        _out(f"({len(rows)}건 · 진행 {c['open']} · 지연 {c['late']} · 임박/확인 필요 {c['soon']})")
+        return
+    if a == "show":
+        r = WO.get(conn, args.id)
+        if not r:
+            raise SystemExit(f"W{args.id} 이 없습니다")
+        d = WO.row_dict(conn, r, with_thumb=False)
+        if args.json:
+            _out(json.dumps(d | {"log": [dict(x) for x in WO.log(conn, args.id)]}, ensure_ascii=False, indent=1, default=str))
+            return
+        _out(f"W{r['id']} [{r['status']}] {r['car']} / {r['vendor']} / {d['pn_label'] or r['part_no']} {r['part_name']}\n"
+             f"  {r['kind'] or '-'} · 우선 {r['priority'] or '-'} · 의뢰서 {r['doc_no'] or '-'} · 수정처 {r['shop'] or '-'} · 담당 {r['worker'] or '-'}\n"
+             f"  의뢰 {r['req_date'] or '-'} · 납기 {r['due'] or '-'} · 착수 {r['start_date'] or '-'} · 완료 예정 {r['plan_end'] or '-'} · "
+             f"완료 {r['end_date'] or '-'} · 확인 T/O {r['to_date'] or '-'} {r['to_result']}"
+             + (f"\n  ※ {d['delay'] or d['soon']}" if d["delay"] or d["soon"] else ""))
+        _out(f"  {r['title']}")
+        for line in WO.item_lines(WO.items(conn, args.id)).splitlines():
+            _out("   " + line)
+        for x in WO.log(conn, args.id):
+            what = f"{x['from_status']} → {x['to_status']}" if x["from_status"] and x["from_status"] != x["to_status"] else (x["to_status"] or "")
+            _out(f"  {x['at'][:16].replace('T', ' ')} {what} {x['note']}".rstrip())
+        return
+    if a == "add":
+        mid = args.mold
+        if not mid:
+            if not (args.car and args.part_no):
+                raise SystemExit("--mold 번호 또는 --car · --part-no (· --vendor) 를 적어 주세요")
+            q, p = "SELECT id FROM lm_molds WHERE car=? AND part_no=?", [args.car, LM.fmt_part_no(args.part_no)]
+            if args.vendor:
+                q, p = q + " AND vendor=?", p + [LM.norm_vendor(args.vendor)]
+            found = conn.execute(q, p).fetchall()
+            if len(found) != 1:
+                raise SystemExit(f"금형을 하나로 찾지 못했습니다 ({len(found)}개). --vendor 나 --mold 를 적어 주세요")
+            mid = found[0]["id"]
+        its = [{"issue_id": i} for i in (args.issue or [])]
+        for t in args.item or []:
+            area, _, method = t.partition("|")
+            its.append({"area": area.strip(), "method": method.strip()})
+        kw = {k: getattr(args, k) for k in ("title", "kind", "priority", "shop", "worker", "due", "plan_end", "doc_no", "requester")
+              if getattr(args, k, None)}
+        wid = WO.add(conn, mid, its, note=args.note or "", **kw)
+        _out(f"W{wid} 등록 · 수정 항목 {len(WO.items(conn, wid))}개")
+        return
+    if a == "set":
+        if args.done:
+            its = WO.items(conn, args.id)
+            for n in args.done:
+                if not 1 <= n <= len(its):
+                    raise SystemExit(f"항목 번호 {n} 이 없습니다 (1~{len(its)})")
+                WO.set_item(conn, args.id, its[n - 1]["id"], done=True)
+        kw = {k: getattr(args, k) for k in ("status", "start_date", "plan_end", "end_date", "to_date", "to_result", "due", "shop",
+                                            "worker", "title", "kind", "priority", "doc_no", "cost") if getattr(args, k, None) is not None}
+        r, changed = WO.update(conn, args.id, note=args.note, **kw)
+        _out(f"W{r['id']} → {r['status']}" + (f" · 함께 바뀐 문제점 {', '.join('L' + str(i) for i in changed)}" if changed else ""))
+        return
+    if a == "export":
+        p = WO.export(conn, cfg, args.car, status=args.status)
+        _out(str(p))
+        if args.open:
+            from mailhub.winopen import open_file
+            open_file(str(p))
         return
 
 
@@ -204,6 +285,40 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--car", required=True)
     x.add_argument("--vendor")
     x.add_argument("--dir", help="저장 폴더 (기본 data/localmold/export/차종)")
+    x.add_argument("--open", action="store_true")
+    w = ls.add_parser("wo", help="금형 수정 의뢰 (W번호): 의뢰서 접수 → 검토 → 수정중 → 수정완료 → T/O확인 → 완료")
+    ws = w.add_subparsers(dest="wo_cmd", required=True)
+    x = ws.add_parser("list", help="목록 (지연 → 우선순위 → 완료 예정 순)")
+    x.add_argument("--car")
+    x.add_argument("--vendor")
+    x.add_argument("--status", default="open", help="open / late(지연) / all / 단계 이름")
+    x.add_argument("--q", help="품번 · 품명 · 수정 내용 · 수정처 검색")
+    x.add_argument("--json", action="store_true")
+    x = ws.add_parser("show", help="상세 (항목 · 일정 · 이력)")
+    x.add_argument("id", type=int)
+    x.add_argument("--json", action="store_true")
+    x = ws.add_parser("add", help="등록 (금형 + 수정 항목)")
+    x.add_argument("--mold", type=int, help="금형 번호 (갑지 id)")
+    x.add_argument("--car")
+    x.add_argument("--vendor")
+    x.add_argument("--part-no", dest="part_no")
+    x.add_argument("--issue", type=int, action="append", help="연결할 문제점 L번호 (여러 번)")
+    x.add_argument("--item", action="append", help='수정 항목 "부위|수정 내용" (여러 번)')
+    for f, h in (("title", "한 줄 요약"), ("kind", "품질개선 / 설계변경(E.O) / 금형보수 / 양산성개선 / 기타"), ("priority", "상/중/하"),
+                 ("shop", "수정처 (공장 · 금형업체)"), ("worker", "담당 (공장장)"), ("requester", "의뢰자"), ("due", "요청 납기"),
+                 ("plan_end", "완료 예정"), ("doc_no", "의뢰서 번호"), ("note", "메모")):
+        x.add_argument("--" + f.replace("_", "-"), dest=f, help=h)
+    x = ws.add_parser("set", help="진행 갱신 (날짜만 적어도 단계가 맞춰짐: 착수 → 수정중, 완료 → 수정완료, T/O OK → 완료)")
+    x.add_argument("id", type=int)
+    for f, h in (("status", "접수/검토/수정중/수정완료/T/O확인/완료/보류/취소"), ("start_date", "착수일"), ("plan_end", "완료 예정"),
+                 ("end_date", "완료일"), ("to_date", "확인 T/O 일"), ("to_result", "OK/NG"), ("due", "요청 납기"), ("shop", "수정처"),
+                 ("worker", "담당"), ("title", "한 줄 요약"), ("kind", "수정 구분"), ("priority", "상/중/하"), ("doc_no", "의뢰서 번호"),
+                 ("cost", "비용 · 공수"), ("note", "메모 (이력에 남음)")):
+        x.add_argument("--" + {"start_date": "start", "end_date": "end"}.get(f, f.replace("_", "-")), dest=f, help=h)
+    x.add_argument("--done", type=int, action="append", help="완료한 항목 번호 (1부터, 여러 번)")
+    x = ws.add_parser("export", help="공장장용 금형 수정 진행표 엑셀 (진행 목록 + 수정 항목)")
+    x.add_argument("--car")
+    x.add_argument("--status", default="open", help="open / late / all / 단계 이름")
     x.add_argument("--open", action="store_true")
     x = ls.add_parser("from-mailhub", help="업무 비서 안의 [현지 금형]에 넣었던 데이터 옮기기 (처음 한 번)")
     x.add_argument("--db", help="업무 비서 DB (기본: config.toml 의 archive.db_path)")
